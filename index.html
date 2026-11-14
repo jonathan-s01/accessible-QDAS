@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7fb">
+    <title>Accessible QDAS</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#reading-area">Skip to reading area</a>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">Q</span>
+          <div>
+            <h1>Accessible QDAS</h1>
+            <p>Qualitative research workspace</p>
+          </div>
+        </div>
+        <div class="toolbar" role="group" aria-label="Reading preferences and help">
+          <button id="shortcuts-button" type="button" aria-haspopup="dialog">Keyboard help</button>
+          <button id="decrease-text" type="button" aria-label="Decrease reading text size">A−</button>
+          <button id="increase-text" type="button" aria-label="Increase reading text size">A+</button>
+          <button id="contrast-toggle" type="button" aria-pressed="false">High contrast</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside class="panel project-panel" aria-labelledby="project-heading">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">PROJECT</p>
+              <h2 id="project-heading">Fieldwork study</h2>
+            </div>
+            <span class="panel-count" id="document-count" aria-label="Number of documents">2</span>
+          </div>
+          <label class="search-label" for="document-search">Search project files</label>
+          <input id="document-search" type="search" placeholder="Search files…" autocomplete="off" aria-keyshortcuts="F">
+          <div class="view-switch" role="group" aria-label="Project navigation view">
+            <button id="files-view-button" type="button" aria-pressed="true">Files</button>
+            <button id="collections-view-button" type="button" aria-pressed="false">Collections</button>
+          </div>
+          <h3 class="collection-heading" id="project-view-heading">Files</h3>
+          <div id="collection-list" aria-label="Project collections"></div>
+          <div class="project-note">
+            <span aria-hidden="true">⌘</span>
+            <p>Sample content is ready to explore. Your changes are saved in this browser.</p>
+          </div>
+        </aside>
+
+        <section class="panel reading-panel" aria-labelledby="reading-heading">
+          <div class="reading-header">
+            <div>
+              <p class="eyebrow" id="collection-label">INTERVIEWS</p>
+              <h2 id="reading-heading">Loading document…</h2>
+            </div>
+          </div>
+          <p id="document-description" class="document-description"></p>
+          <details class="document-text-search">
+            <summary>Search this document</summary>
+            <label for="document-text-search">Search within the open document</label>
+            <input id="document-text-search" type="search" placeholder="Find text in this document" autocomplete="off">
+            <div id="document-search-results" class="document-search-results" aria-live="polite"></div>
+          </details>
+          <div class="reading-mode-switch" role="group" aria-label="Document reading mode">
+            <button id="continuous-mode-button" type="button" aria-pressed="true">Continuous text</button>
+            <button id="paragraph-mode-button" type="button" aria-pressed="false">Paragraphs</button>
+          </div>
+          <div class="selection-tools">
+            <p id="selection-help">Use text-field navigation and Shift+Arrow to select text. Type a code letter to assign it.</p>
+            <form id="coding-form" class="coding-form">
+              <label for="code-select">Apply code</label>
+              <select id="code-select" required></select>
+              <label class="comment-label" for="comment-input">Comment <span>(optional)</span></label>
+              <textarea id="comment-input" rows="2" placeholder="Add a note about this excerpt"></textarea>
+              <button class="primary-button" type="submit">Code selected text</button>
+            </form>
+          </div>
+          <div class="reading-control">
+            <pre id="reading-highlight" class="reading-highlight" aria-hidden="true"></pre>
+            <textarea id="reading-area" class="reading-area" readonly wrap="soft" spellcheck="false"
+              aria-label="Document text" aria-describedby="selection-help"></textarea>
+          </div>
+          <article id="paragraph-reading-area" class="paragraph-reading-area" aria-label="Document paragraphs" hidden></article>
+        </section>
+
+        <aside class="panel codes-panel" aria-labelledby="codes-heading">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">ANALYSIS</p>
+              <h2 id="codes-heading">Codebook</h2>
+            </div>
+            <span class="panel-count" id="code-count" aria-label="Number of codes">0</span>
+          </div>
+          <form id="new-code-form" class="new-code-form">
+            <label for="new-code-name">Add a code</label>
+            <div class="new-code-row">
+              <input id="new-code-name" type="text" maxlength="40" placeholder="e.g. Belonging" required>
+              <button type="submit" aria-label="Add code">Add</button>
+            </div>
+          </form>
+          <label class="code-search-label" for="code-search">Search codes</label>
+          <input id="code-search" type="search" placeholder="Find a code…" autocomplete="off">
+          <p id="codebook-help" class="subtle-copy">Choose a code to review its excerpts.</p>
+          <div id="code-list" class="code-list" aria-label="Codes"></div>
+          <section class="excerpt-section" aria-labelledby="excerpts-heading">
+            <div class="excerpt-heading">
+              <h3 id="excerpts-heading">Coded excerpts</h3>
+              <span id="excerpt-count" class="subtle-copy">All codes</span>
+            </div>
+            <div id="excerpt-list" class="excerpt-list" aria-live="polite"></div>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="statusbar" tabindex="-1" aria-label="Status bar">
+        <p id="status-message" role="status" aria-live="polite">Ready. Use the read-only text field to navigate and select text for coding.</p>
+        <p id="reading-position" aria-live="polite">Reading position saved</p>
+      </footer>
+    </div>
+    <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-heading">
+      <div class="dialog-heading">
+        <h2 id="shortcuts-heading">Keyboard shortcuts</h2>
+        <button id="close-shortcuts" type="button" aria-label="Close keyboard shortcuts">Close</button>
+      </div>
+      <dl class="shortcut-list">
+        <div><dt>F</dt><dd>Focus project search. Use Up/Down to move through results and Enter to open.</dd></div>
+        <div><dt>0</dt><dd>Focus the toolbar; press 0 again to move to its last control.</dd></div>
+        <div><dt>1 or 6</dt><dd>Move to the document reader. In Continuous text mode the caret returns to its saved position.</dd></div>
+        <div><dt>2 or 7</dt><dd>Move to the code organization panel.</dd></div>
+        <div><dt>4</dt><dd>Move to the project file list.</dd></div>
+        <div><dt>5</dt><dd>Switch to collections and focus its list.</dd></div>
+        <div><dt>8</dt><dd>Move to coded excerpts.</dd></div>
+        <div><dt>9</dt><dd>Move to the status bar.</dd></div>
+        <div><dt>Selected text + letter</dt><dd>Find a code by its first letter; type more letters to narrow matches. Repeat a first letter to cycle through matching codes.</dd></div>
+        <div><dt>Enter / Escape</dt><dd>Apply the suggested code to selected text / cancel code assignment.</dd></div>
+        <div><dt>Up / Down</dt><dd>In Continuous text mode, move the text caret by visual line. Hold Shift with an arrow to select text. Paragraphs mode instead focuses one paragraph at a time.</dd></div>
+      </dl>
+    </dialog>
+  </body>
+</html>
