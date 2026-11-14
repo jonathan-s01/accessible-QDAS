@@ -56,10 +56,6 @@
               <p class="eyebrow" id="collection-label">INTERVIEWS</p>
               <h2 id="reading-heading">Loading document…</h2>
             </div>
-            <div class="reading-navigation" role="group" aria-label="Reading position">
-              <button id="previous-paragraph" type="button" aria-label="Go to previous paragraph">↑ Previous</button>
-              <button id="next-paragraph" type="button" aria-label="Go to next paragraph">↓ Next</button>
-            </div>
           </div>
           <p id="document-description" class="document-description"></p>
           <details class="document-text-search">
@@ -68,18 +64,26 @@
             <input id="document-text-search" type="search" placeholder="Find text in this document" autocomplete="off">
             <div id="document-search-results" class="document-search-results" aria-live="polite"></div>
           </details>
+          <div class="reading-mode-switch" role="group" aria-label="Document reading mode">
+            <button id="continuous-mode-button" type="button" aria-pressed="true">Continuous text</button>
+            <button id="paragraph-mode-button" type="button" aria-pressed="false">Paragraphs</button>
+          </div>
           <div class="selection-tools">
-            <p id="selection-help">Select text in a paragraph, or focus a paragraph and code the whole passage.</p>
+            <p id="selection-help">Use text-field navigation and Shift+Arrow to select text. Type a code letter to assign it.</p>
             <form id="coding-form" class="coding-form">
               <label for="code-select">Apply code</label>
               <select id="code-select" required></select>
               <label class="comment-label" for="comment-input">Comment <span>(optional)</span></label>
               <textarea id="comment-input" rows="2" placeholder="Add a note about this excerpt"></textarea>
-              <button id="code-paragraph" type="button">Code current paragraph</button>
               <button class="primary-button" type="submit">Code selected text</button>
             </form>
           </div>
-          <article id="reading-area" class="reading-area" tabindex="-1" aria-label="Document reading area"></article>
+          <div class="reading-control">
+            <pre id="reading-highlight" class="reading-highlight" aria-hidden="true"></pre>
+            <textarea id="reading-area" class="reading-area" readonly wrap="soft" spellcheck="false"
+              aria-label="Document text" aria-describedby="selection-help"></textarea>
+          </div>
+          <article id="paragraph-reading-area" class="paragraph-reading-area" aria-label="Document paragraphs" hidden></article>
         </section>
 
         <aside class="panel codes-panel" aria-labelledby="codes-heading">
@@ -112,7 +116,7 @@
       </main>
 
       <footer class="statusbar" tabindex="-1" aria-label="Status bar">
-        <p id="status-message" role="status" aria-live="polite">Ready. Select text in a paragraph to begin coding.</p>
+        <p id="status-message" role="status" aria-live="polite">Ready. Use the read-only text field to navigate and select text for coding.</p>
         <p id="reading-position" aria-live="polite">Reading position saved</p>
       </footer>
     </div>
@@ -124,7 +128,7 @@
       <dl class="shortcut-list">
         <div><dt>F</dt><dd>Focus project search. Use Up/Down to move through results and Enter to open.</dd></div>
         <div><dt>0</dt><dd>Focus the toolbar; press 0 again to move to its last control.</dd></div>
-        <div><dt>1 or 6</dt><dd>Move to the document reading area.</dd></div>
+        <div><dt>1 or 6</dt><dd>Move to the document reader. In Continuous text mode the caret returns to its saved position.</dd></div>
         <div><dt>2 or 7</dt><dd>Move to the code organization panel.</dd></div>
         <div><dt>4</dt><dd>Move to the project file list.</dd></div>
         <div><dt>5</dt><dd>Switch to collections and focus its list.</dd></div>
@@ -132,7 +136,7 @@
         <div><dt>9</dt><dd>Move to the status bar.</dd></div>
         <div><dt>Selected text + letter</dt><dd>Find a code by its first letter; type more letters to narrow matches. Repeat a first letter to cycle through matching codes.</dd></div>
         <div><dt>Enter / Escape</dt><dd>Apply the suggested code to selected text / cancel code assignment.</dd></div>
-        <div><dt>Up / Down</dt><dd>Move the reading position one paragraph.</dd></div>
+        <div><dt>Up / Down</dt><dd>In Continuous text mode, move the text caret by visual line. Hold Shift with an arrow to select text. Paragraphs mode instead focuses one paragraph at a time.</dd></div>
       </dl>
     </dialog>
   </body>

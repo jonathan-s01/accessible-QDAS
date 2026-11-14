@@ -48,6 +48,9 @@ const elements = {
   collectionLabel: document.querySelector("#collection-label"),
   documentDescription: document.querySelector("#document-description"),
   readingArea: document.querySelector("#reading-area"),
+  readingHighlight: document.querySelector("#reading-highlight"),
+  readingControl: document.querySelector(".reading-control"),
+  paragraphReadingArea: document.querySelector("#paragraph-reading-area"),
   codeCount: document.querySelector("#code-count"),
   codeSelect: document.querySelector("#code-select"),
   codeList: document.querySelector("#code-list"),
@@ -64,7 +67,9 @@ const elements = {
 
 function createInitialState() {
   return {
+    version: 3,
     selectedDocumentId: documents[0].id,
+    readingMode: "continuous",
     codes: initialCodes.map((code, index) => ({ ...code, color: codeColors[index % codeColors.length] })),
     annotations: [],
     fontSize: 1.125,
@@ -81,9 +86,11 @@ function loadState() {
     if (!Array.isArray(parsedState.codes) || !Array.isArray(parsedState.annotations)) {
       throw new Error("Saved project data has an unexpected format.");
     }
-    return {
+    const restored = {
       ...createInitialState(),
       ...parsedState,
+      version: 3,
+      readingMode: parsedState.readingMode === "paragraphs" ? "paragraphs" : "continuous",
       codes: parsedState.codes
         .filter((code) => typeof code.id === "string" && typeof code.name === "string")
         .map((code, index) => ({
@@ -101,6 +108,21 @@ function loadState() {
       ),
       readingPositions: parsedState.readingPositions || {}
     };
+    if ((parsedState.version || 1) < 2) {
+      for (const item of documents) {
+        const paragraphIndex = restored.readingPositions[item.id];
+        if (typeof paragraphIndex === "number") {
+          restored.readingPositions[item.id] = paragraphStart(item, paragraphIndex);
+        }
+      }
+      restored.annotations = restored.annotations.map((annotation) => {
+        const item = documents.find((doc) => doc.id === annotation.documentId);
+        if (!item || typeof annotation.globalStart === "number") return annotation;
+        const start = paragraphStart(item, annotation.paragraphIndex) + annotation.start;
+        return { ...annotation, globalStart: start, globalEnd: start + (annotation.end - annotation.start) };
+      });
+    }
+    return restored;
   } catch (error) {
     setStatus(`Saved project data could not be loaded: ${error.message} Starting a fresh sample project.`);
     return createInitialState();
@@ -144,6 +166,24 @@ function saveState(message = "Changes saved in this browser.") {
 
 function currentDocument() {
   return documents.find((item) => item.id === state.selectedDocumentId) || documents[0];
+}
+
+function documentText(item = currentDocument()) {
+  return item.paragraphs.join("\n\n");
+}
+
+function paragraphStart(item, paragraphIndex) {
+  return item.paragraphs.slice(0, Math.max(0, paragraphIndex)).reduce((total, text) => total + text.length + 2, 0);
+}
+
+function paragraphAtOffset(item, offset) {
+  let start = 0;
+  for (let index = 0; index < item.paragraphs.length; index += 1) {
+    const end = start + item.paragraphs[index].length;
+    if (offset <= end || index === item.paragraphs.length - 1) return { index, start, end };
+    start = end + 2;
+  }
+  return { index: 0, start: 0, end: item.paragraphs[0].length };
 }
 
 function codeById(codeId) {
@@ -206,13 +246,16 @@ function renderDocumentList() {
   }
 }
 
-function renderCodedParagraph(paragraph, annotations) {
+function renderCodedText(text, annotations) {
   const validAnnotations = annotations
-    .filter((item) => item.start >= 0 && item.end <= paragraph.length && item.end > item.start)
+    .map((item) => ({
+      ...item,
+      start: item.globalStart ?? (paragraphStart(currentDocument(), item.paragraphIndex) + item.start),
+      end: item.globalEnd ?? (paragraphStart(currentDocument(), item.paragraphIndex) + item.end)
+    }))
+    .filter((item) => item.start >= 0 && item.end <= text.length && item.end > item.start)
     .sort((a, b) => a.start - b.start);
-  if (validAnnotations.length === 0) return document.createTextNode(paragraph);
-
-  const boundaries = new Set([0, paragraph.length]);
+  const boundaries = new Set([0, text.length]);
   for (const annotation of validAnnotations) {
     boundaries.add(annotation.start);
     boundaries.add(annotation.end);
@@ -223,16 +266,16 @@ function renderCodedParagraph(paragraph, annotations) {
   for (let index = 0; index < points.length - 1; index += 1) {
     const start = points[index];
     const end = points[index + 1];
-    const text = paragraph.slice(start, end);
+    const segmentText = text.slice(start, end);
     const activeAnnotations = validAnnotations.filter((item) => item.start < end && item.end > start);
     if (activeAnnotations.length === 0) {
-      fragment.append(document.createTextNode(text));
+      fragment.append(document.createTextNode(segmentText));
       continue;
     }
 
     const mark = document.createElement("mark");
     const names = activeAnnotations.map((item) => codeById(item.codeId)?.name).filter(Boolean);
-    mark.textContent = text;
+    mark.textContent = segmentText;
     mark.title = `Coded as ${names.join(", ")}`;
     mark.dataset.annotationIds = activeAnnotations.map((item) => item.id).join(" ");
     const annotationColor = codeById(activeAnnotations[0].codeId)?.color;
@@ -244,23 +287,48 @@ function renderCodedParagraph(paragraph, annotations) {
 
 function renderReadingArea() {
   const item = currentDocument();
-  const savedPosition = state.readingPositions[item.id] ?? 0;
+  const text = documentText(item);
+  const savedPosition = Math.min(state.readingPositions[item.id] ?? 0, text.length);
   elements.readingHeading.textContent = item.title;
   elements.collectionLabel.textContent = item.collection.toLocaleUpperCase();
   elements.documentDescription.textContent = item.description;
-  elements.readingArea.replaceChildren();
+  const annotations = state.annotations.filter((annotation) => annotation.documentId === item.id);
+  const continuous = state.readingMode === "continuous";
+  elements.readingArea.hidden = !continuous;
+  elements.readingHighlight.hidden = !continuous;
+  elements.readingControl.hidden = !continuous;
+  elements.paragraphReadingArea.hidden = continuous;
+  document.querySelector("#continuous-mode-button").setAttribute("aria-pressed", String(continuous));
+  document.querySelector("#paragraph-mode-button").setAttribute("aria-pressed", String(!continuous));
 
-  item.paragraphs.forEach((text, index) => {
-    const paragraph = document.createElement("p");
-    paragraph.tabIndex = 0;
-    paragraph.dataset.paragraphIndex = String(index);
-    paragraph.setAttribute("aria-current", index === savedPosition ? "location" : "false");
-    paragraph.append(renderCodedParagraph(text, annotationsForParagraph(item.id, index)));
-    paragraph.addEventListener("focus", () => setReadingPosition(index, false));
-    paragraph.addEventListener("click", () => setReadingPosition(index, false));
-    elements.readingArea.append(paragraph);
-  });
-
+  if (continuous) {
+    elements.readingArea.value = text;
+    elements.readingArea.setSelectionRange(savedPosition, savedPosition);
+    elements.readingHighlight.replaceChildren(renderCodedText(text, annotations));
+    syncReadingOverlay();
+  } else {
+    elements.paragraphReadingArea.replaceChildren();
+    item.paragraphs.forEach((paragraphText, index) => {
+      const paragraph = document.createElement("p");
+      const start = paragraphStart(item, index);
+      paragraph.tabIndex = 0;
+      paragraph.dataset.paragraphIndex = String(index);
+      paragraph.setAttribute("aria-current", paragraphAtOffset(item, savedPosition).index === index ? "location" : "false");
+      const localAnnotations = annotations.map((annotation) => {
+        const globalStart = annotation.globalStart ?? (paragraphStart(item, annotation.paragraphIndex) + annotation.start);
+        const globalEnd = annotation.globalEnd ?? (paragraphStart(item, annotation.paragraphIndex) + annotation.end);
+        return {
+          ...annotation,
+          globalStart: Math.max(0, globalStart - start),
+          globalEnd: Math.min(paragraphText.length, globalEnd - start)
+        };
+      }).filter((annotation) => annotation.globalEnd > annotation.globalStart);
+      paragraph.append(renderCodedText(paragraphText, localAnnotations));
+      paragraph.addEventListener("focus", () => setReadingPosition(start, false));
+      paragraph.addEventListener("click", () => setReadingPosition(start, false));
+      elements.paragraphReadingArea.append(paragraph);
+    });
+  }
   renderDocumentSearchResults();
   updateReadingPositionText();
 }
@@ -272,7 +340,7 @@ function renderDocumentSearchResults() {
   if (!query) return;
 
   const matches = currentDocument().paragraphs
-    .map((text, index) => ({ text, index }))
+    .map((text, index) => ({ text, index, start: paragraphStart(currentDocument(), index) }))
     .filter((paragraph) => paragraph.text.toLocaleLowerCase().includes(query));
   if (matches.length === 0) {
     const empty = document.createElement("p");
@@ -287,7 +355,9 @@ function renderDocumentSearchResults() {
     button.type = "button";
     const excerpt = match.text.length > 150 ? `${match.text.slice(0, 147)}…` : match.text;
     button.textContent = `Paragraph ${match.index + 1}: ${excerpt}`;
-    button.addEventListener("click", () => setReadingPosition(match.index, true));
+    button.addEventListener("click", () => {
+      setReadingPosition(match.start + match.text.toLocaleLowerCase().indexOf(query), true, query.length);
+    });
     resultList.append(button);
   }
 }
@@ -405,7 +475,7 @@ function renderExcerpts() {
         lastSelection = null;
         renderAll();
       }
-      setReadingPosition(annotation.paragraphIndex, true);
+      setReadingPosition(annotation.globalStart ?? (paragraphStart(source, annotation.paragraphIndex) + annotation.start), true);
     });
     const remove = document.createElement("button");
     remove.type = "button";
@@ -432,38 +502,48 @@ function renderExcerpts() {
 
 function updateReadingPositionText() {
   const item = currentDocument();
-  const position = (state.readingPositions[item.id] ?? 0) + 1;
-  elements.readingPosition.textContent = `Paragraph ${position} of ${item.paragraphs.length}`;
-  document.querySelectorAll(".reading-navigation button").forEach((button) => {
-    button.disabled = button.id === "previous-paragraph" ? position <= 1 : position >= item.paragraphs.length;
-  });
+  const position = state.readingMode === "continuous"
+    ? elements.readingArea.selectionStart
+    : state.readingPositions[item.id] ?? 0;
+  const location = paragraphAtOffset(item, position);
+  elements.readingPosition.textContent =
+    `Paragraph ${location.index + 1} of ${item.paragraphs.length} · Character ${position + 1} of ${documentText(item).length}`;
 }
 
-function setReadingPosition(index, focus) {
+function setReadingPosition(index, focus, selectionLength = 0) {
   const item = currentDocument();
-  const clampedIndex = Math.max(0, Math.min(index, item.paragraphs.length - 1));
+  const clampedIndex = Math.max(0, Math.min(index, documentText(item).length));
   state.readingPositions[item.id] = clampedIndex;
-  elements.readingArea.querySelectorAll("p").forEach((paragraph, paragraphIndex) => {
-    paragraph.setAttribute("aria-current", paragraphIndex === clampedIndex ? "location" : "false");
-  });
-  updateReadingPositionText();
-  saveState(focus ? "Reading position saved." : "");
-  if (focus) {
-    const paragraph = elements.readingArea.querySelector(`[data-paragraph-index="${clampedIndex}"]`);
-    paragraph?.focus();
-    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-    paragraph?.scrollIntoView({ block: "center", behavior });
+  if (state.readingMode === "paragraphs") {
+    const activeParagraph = paragraphAtOffset(item, clampedIndex).index;
+    elements.paragraphReadingArea.querySelectorAll("p").forEach((paragraph, paragraphIndex) => {
+      paragraph.setAttribute("aria-current", paragraphIndex === activeParagraph ? "location" : "false");
+    });
   }
+  if (focus) {
+    if (state.readingMode === "continuous") {
+      elements.readingArea.focus();
+      elements.readingArea.setSelectionRange(clampedIndex, Math.min(clampedIndex + selectionLength, documentText(item).length));
+    } else {
+      const paragraph = elements.paragraphReadingArea.querySelector(
+        `[data-paragraph-index="${paragraphAtOffset(item, clampedIndex).index}"]`
+      );
+      paragraph?.focus();
+    }
+    setStatus("Reading position restored.");
+  }
+  updateReadingPositionText();
+  saveState("");
 }
 
 function getNavigationTargets(key) {
   const targetMap = {
     "0": ".toolbar button",
-    "1": "#reading-area > p",
+    "1": "#reading-area, #paragraph-reading-area > p",
     "2": "#code-list button, #new-code-name",
     "4": "#collection-list .document-list button",
     "5": "#collection-list > details > summary, #collection-list .document-list button",
-    "6": "#reading-area > p",
+    "6": "#reading-area, #paragraph-reading-area > p",
     "7": "#code-list button, #new-code-name",
     "8": "#excerpt-list button",
     "9": "footer.statusbar p"
@@ -489,18 +569,28 @@ function focusNavigationTarget(key, moveToEnd = false) {
     toolbarButtons[moveToEnd ? toolbarButtons.length - 1 : 0]?.focus();
     return;
   }
-  const targets = getNavigationTargets(key);
   if (key === "1" || key === "6") {
-    const index = state.readingPositions[currentDocument().id] ?? 0;
-    const readingParagraphs = getNavigationTargets(key);
-    (moveToEnd ? readingParagraphs.at(-1) : readingParagraphs[index])?.focus();
+    const text = documentText();
+    const position = moveToEnd ? text.length : (state.readingPositions[currentDocument().id] ?? 0);
+    if (state.readingMode === "continuous") {
+      elements.readingArea.focus();
+      elements.readingArea.setSelectionRange(position, position);
+    } else {
+      const paragraph = elements.paragraphReadingArea.querySelector(
+        `[data-paragraph-index="${paragraphAtOffset(currentDocument(), position).index}"]`
+      );
+      (moveToEnd ? elements.paragraphReadingArea.lastElementChild : paragraph)?.focus();
+    }
+    updateReadingPositionText();
     return;
   }
+  const targets = getNavigationTargets(key);
   (moveToEnd ? targets.at(-1) : targets[0])?.focus();
 }
 
 function handleCodeShortcut(event) {
   if (!lastSelection || !/^[a-z]$/i.test(event.key)) return false;
+  if (isTextEntry(event.target) && event.target !== elements.readingArea) return false;
   event.preventDefault();
   const letter = event.key.toLocaleLowerCase();
   const now = Date.now();
@@ -540,6 +630,13 @@ function selectDocument(documentId) {
   document.querySelector("#document-text-search").value = "";
   saveState(`Opened ${currentDocument().title}.`);
   renderAll();
+  if (state.readingMode === "continuous") {
+    elements.readingArea.focus();
+  } else {
+    elements.paragraphReadingArea.querySelector(
+      `[data-paragraph-index="${paragraphAtOffset(currentDocument(), state.readingPositions[documentId] ?? 0).index}"]`
+    )?.focus();
+  }
 }
 
 function addAnnotation(selection, codeId) {
@@ -548,15 +645,30 @@ function addAnnotation(selection, codeId) {
     setStatus("Choose a code before applying it.");
     return false;
   }
+  const document = currentDocument();
+  const location = paragraphAtOffset(document, selection.globalStart);
   state.annotations.push({
     id: globalThis.crypto?.randomUUID?.() || `excerpt-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     ...selection,
+    paragraphIndex: location.index,
+    start: selection.globalStart - location.start,
+    end: Math.min(selection.globalEnd, location.end) - location.start,
     codeId,
     comment: elements.commentInput.value.trim()
   });
+  state.readingPositions[document.id] = selection.globalEnd;
   elements.commentInput.value = "";
   saveState(`Coded “${selection.text}” as ${code.name}.`);
   renderAll();
+  if (state.readingMode === "continuous") {
+    elements.readingArea.focus();
+    elements.readingArea.setSelectionRange(selection.globalEnd, selection.globalEnd);
+  } else {
+    elements.paragraphReadingArea.querySelector(
+      `[data-paragraph-index="${location.index}"]`
+    )?.focus();
+  }
+  updateReadingPositionText();
   return true;
 }
 
@@ -570,40 +682,130 @@ function renderAll() {
 }
 
 function captureSelection() {
-  const selection = document.getSelection();
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
-  const range = selection.getRangeAt(0);
-  const startElement = range.startContainer.nodeType === Node.ELEMENT_NODE
-  ? range.startContainer
-  : range.startContainer.parentElement;
-  const endElement = range.endContainer.nodeType === Node.ELEMENT_NODE
-  ? range.endContainer
-  : range.endContainer.parentElement;
-  const startParagraph = startElement?.closest("#reading-area p");
-  const endParagraph = endElement?.closest("#reading-area p");
-  if (!startParagraph || startParagraph !== endParagraph) {
-    lastSelection = null;
-    setStatus("Select text within a single paragraph to code it.");
+  const item = currentDocument();
+  let start;
+  let end;
+  let text;
+
+  if (state.readingMode === "continuous" && document.activeElement === elements.readingArea) {
+    start = elements.readingArea.selectionStart;
+    end = elements.readingArea.selectionEnd;
+    text = elements.readingArea.value.slice(start, end);
+  } else if (state.readingMode === "paragraphs") {
+    const selection = document.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+      lastSelection = null;
+      codeSuggestionId = null;
+      codePrefix = "";
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    const startElement = range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? range.startContainer
+      : range.startContainer.parentElement;
+    const endElement = range.endContainer.nodeType === Node.ELEMENT_NODE
+      ? range.endContainer
+      : range.endContainer.parentElement;
+    const startParagraph = startElement?.closest("#paragraph-reading-area p");
+    const endParagraph = endElement?.closest("#paragraph-reading-area p");
+    if (!startParagraph || startParagraph !== endParagraph) {
+      lastSelection = null;
+      codeSuggestionId = null;
+      codePrefix = "";
+      setStatus("In Paragraphs mode, select text within one paragraph.");
+      return;
+    }
+    const offsetRange = document.createRange();
+    offsetRange.selectNodeContents(startParagraph);
+    offsetRange.setEnd(range.startContainer, range.startOffset);
+    const localStart = offsetRange.toString().length;
+    text = selection.toString();
+    start = paragraphStart(item, Number(startParagraph.dataset.paragraphIndex)) + localStart;
+    end = start + text.length;
+  } else {
     return;
   }
 
-  const offsetRange = document.createRange();
-  offsetRange.selectNodeContents(startParagraph);
-  offsetRange.setEnd(range.startContainer, range.startOffset);
-  const start = offsetRange.toString().length;
-  const text = selection.toString();
-  const selectedText = text.trim();
-  if (!selectedText) return;
-  const leadingSpaceCount = text.length - text.trimStart().length;
+  if (start === end || !text) {
+    lastSelection = null;
+    codeSuggestionId = null;
+    codePrefix = "";
+    return;
+  }
+  const sameSelection = lastSelection?.documentId === item.id &&
+    lastSelection.globalStart === start &&
+    lastSelection.globalEnd === end &&
+    lastSelection.text === text;
   lastSelection = {
-    documentId: currentDocument().id,
-    paragraphIndex: Number(startParagraph.dataset.paragraphIndex),
-    start: start + leadingSpaceCount,
-    end: start + leadingSpaceCount + selectedText.length,
-    text: selectedText
+    documentId: item.id,
+    globalStart: start,
+    globalEnd: end,
+    text
   };
-  setStatus(`Selected text: ${selectedText}`);
+  if (!sameSelection) {
+    codeSuggestionId = null;
+    codePrefix = "";
+    setStatus(`Selected text: ${text}. Type a code letter, then press Enter to apply.`);
+  }
 }
+
+function syncReadingOverlay() {
+  elements.readingHighlight.style.width = `${elements.readingArea.clientWidth}px`;
+  elements.readingHighlight.style.height = `${elements.readingArea.clientHeight}px`;
+}
+
+function saveCaretPosition() {
+  const item = currentDocument();
+  const position = elements.readingArea.selectionStart;
+  state.readingPositions[item.id] = position;
+  updateReadingPositionText();
+  saveState("");
+}
+
+elements.readingArea.addEventListener("select", captureSelection);
+elements.readingArea.addEventListener("keyup", () => {
+  saveCaretPosition();
+  captureSelection();
+});
+elements.readingArea.addEventListener("mouseup", () => {
+  saveCaretPosition();
+  captureSelection();
+});
+elements.readingArea.addEventListener("click", saveCaretPosition);
+elements.readingArea.addEventListener("scroll", () => {
+  elements.readingHighlight.scrollTop = elements.readingArea.scrollTop;
+  elements.readingHighlight.scrollLeft = elements.readingArea.scrollLeft;
+});
+new ResizeObserver(syncReadingOverlay).observe(elements.readingArea);
+
+document.querySelector("#continuous-mode-button").addEventListener("click", () => {
+  if (state.readingMode === "continuous") return;
+  const activeParagraph = document.activeElement?.closest?.("#paragraph-reading-area > p");
+  if (activeParagraph) {
+    state.readingPositions[currentDocument().id] = paragraphStart(
+      currentDocument(),
+      Number(activeParagraph.dataset.paragraphIndex)
+    );
+  }
+  state.readingMode = "continuous";
+  saveState("Continuous text mode enabled.");
+  renderReadingArea();
+  elements.readingArea.focus();
+  const position = state.readingPositions[currentDocument().id] ?? 0;
+  elements.readingArea.setSelectionRange(position, position);
+});
+document.querySelector("#paragraph-mode-button").addEventListener("click", () => {
+  if (state.readingMode === "paragraphs") return;
+  if (document.activeElement === elements.readingArea) {
+    state.readingPositions[currentDocument().id] = elements.readingArea.selectionStart;
+  }
+  state.readingMode = "paragraphs";
+  saveState("Paragraph mode enabled.");
+  renderReadingArea();
+  elements.paragraphReadingArea.querySelector(
+    `[data-paragraph-index="${paragraphAtOffset(currentDocument(), state.readingPositions[currentDocument().id] ?? 0).index}"]`
+  )?.focus();
+});
 
 elements.documentSearch.addEventListener("input", renderDocumentList);
 elements.documentSearch.addEventListener("keydown", (event) => {
@@ -685,18 +887,22 @@ document.querySelector("#collections-view-button").addEventListener("click", () 
   renderDocumentList();
 });
 
-document.addEventListener("selectionchange", captureSelection);
+document.addEventListener("selectionchange", () => {
+  if (state.readingMode === "paragraphs" && elements.paragraphReadingArea.contains(document.activeElement)) {
+    captureSelection();
+  }
+});
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && codeSuggestionId) {
     codeSuggestionId = null;
     codePrefix = "";
-    lastSelection = null;
-    document.getSelection()?.removeAllRanges();
-    setStatus("Code assignment canceled.");
+    setStatus("Code assignment canceled. The selected text is unchanged.");
     event.preventDefault();
     return;
   }
-  if (event.key === "Enter" && codeSuggestionId && lastSelection && !isTextEntry(event.target)) {
+  const readingFieldFocused = event.target === elements.readingArea ||
+    (event.target instanceof HTMLElement && event.target.matches("#paragraph-reading-area > p"));
+  if (event.key === "Enter" && codeSuggestionId && lastSelection && (readingFieldFocused || !isTextEntry(event.target))) {
     const selection = lastSelection;
     const codeId = codeSuggestionId;
     codeSuggestionId = null;
@@ -705,15 +911,28 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     return;
   }
-  if (isTextEntry(event.target) || shortcutsDialog.open) return;
-  if (event.target instanceof HTMLElement && event.target.matches("#reading-area > p") &&
+  if (shortcutsDialog.open) return;
+  if (state.readingMode === "paragraphs" &&
+      event.target instanceof HTMLElement &&
+      event.target.matches("#paragraph-reading-area > p") &&
       ["ArrowUp", "ArrowDown"].includes(event.key)) {
-    const position = state.readingPositions[currentDocument().id] ?? 0;
-    setReadingPosition(position + (event.key === "ArrowDown" ? 1 : -1), true);
+    const position = paragraphAtOffset(currentDocument(), state.readingPositions[currentDocument().id] ?? 0).index;
+    const nextPosition = Math.max(0, Math.min(currentDocument().paragraphs.length - 1, position + (event.key === "ArrowDown" ? 1 : -1)));
+    setReadingPosition(paragraphStart(currentDocument(), nextPosition), true);
     event.preventDefault();
     return;
   }
+  if (state.readingMode === "paragraphs" &&
+      event.target instanceof HTMLElement &&
+      event.target.matches("#paragraph-reading-area > p") &&
+      event.key === "Enter" &&
+      !codeSuggestionId) {
+    const index = Number(event.target.dataset.paragraphIndex);
+    setReadingPosition(paragraphStart(currentDocument(), index), false);
+    return;
+  }
   if (handleCodeShortcut(event)) return;
+  if (isTextEntry(event.target)) return;
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   if (event.key.toLocaleLowerCase() === "f") {
     event.preventDefault();
@@ -737,7 +956,7 @@ document.addEventListener("keydown", (event) => {
 elements.codingForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!lastSelection || lastSelection.documentId !== currentDocument().id) {
-    setStatus("Select text in one paragraph before applying a code.");
+    setStatus("Select text in the document before applying a code.");
     return;
   }
   const selection = lastSelection;
@@ -746,18 +965,6 @@ elements.codingForm.addEventListener("submit", (event) => {
     codeSuggestionId = null;
     codePrefix = "";
   }
-});
-
-document.querySelector("#code-paragraph").addEventListener("click", () => {
-  const paragraphIndex = state.readingPositions[currentDocument().id] ?? 0;
-  const text = currentDocument().paragraphs[paragraphIndex];
-  addAnnotation({
-    documentId: currentDocument().id,
-    paragraphIndex,
-    start: 0,
-    end: text.length,
-    text
-  }, elements.codeSelect.value);
 });
 
 elements.newCodeForm.addEventListener("submit", (event) => {
@@ -775,13 +982,6 @@ elements.newCodeForm.addEventListener("submit", (event) => {
   elements.newCodeName.value = "";
   saveState(`Added code ${name}.`);
   renderAll();
-});
-
-document.querySelector("#previous-paragraph").addEventListener("click", () => {
-  setReadingPosition((state.readingPositions[currentDocument().id] ?? 0) - 1, true);
-});
-document.querySelector("#next-paragraph").addEventListener("click", () => {
-  setReadingPosition((state.readingPositions[currentDocument().id] ?? 0) + 1, true);
 });
 
 document.querySelector("#decrease-text").addEventListener("click", () => {

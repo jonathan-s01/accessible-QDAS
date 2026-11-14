@@ -40,7 +40,7 @@ Audio and video files should also be importable; their reading and coding interf
 
 ### Middle reading and coding panel
 
-This is the primary reading and analysis workspace. Support navigation by character, word, line, sentence, paragraph, and section. Continuous reading can be started and paused with Space, with the current word or sentence highlighted to show reading position.
+This is the primary reading and analysis workspace. In its continuous-text view, navigation should behave like a read-only text field: use normal caret movement by character, word, and visual line, with Shift+Arrow selection and screen-reader text navigation. Also offer an optional paragraph-by-paragraph view for people who prefer separately focusable passages. Both views share reading position and coding. Support navigation by sentence and section as well. Continuous reading can be started and paused with Space, with the current word or sentence highlighted to show reading position.
 
 Use ordinary keyboard selection commands (for example Shift+Arrow) to select a passage. Apply a code to selected text, and optionally attach a comment or other annotations. Text can also be copied.
 

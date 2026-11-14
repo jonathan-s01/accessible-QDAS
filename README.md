@@ -16,14 +16,14 @@ Then open [http://localhost:8000](http://localhost:8000) in a browser. A local s
 
 1. Switch between **Files** (each document listed once under its folder) and **Collections** (documents can appear in more than one group). Search filters both views.
 2. Press **F** to focus project search. Use Up/Down to navigate results; press Enter to focus a result and Enter again to open it. Left and Right expand and collapse groups.
-3. Focus a paragraph to set the reading position, or select text within one paragraph using the browser's selection commands. **Code current paragraph** is an alternative when you do not want to make a text selection.
-4. Choose a code and optionally add a comment, then activate **Code current paragraph** or **Code selected text**. To code selected text by keyboard, type the first letter of a code; type more letters to narrow matches or repeat the initial to cycle. Press Enter to apply the suggestion or Escape to cancel.
+3. **Continuous text** is the default reading mode. The read-only text field behaves like a normal text area: it cannot be edited; use arrow keys to move its caret, including Up/Down by visual line, and hold Shift with the arrows to select. **Paragraphs** is an optional view with separately focusable paragraphs.
+4. With text selected, type a code's first letter; type more letters to narrow matches or repeat the initial to cycle through matching codes. Press Enter to apply the suggested code or Escape to cancel. You can also choose a code in the menu and activate **Code selected text**; optionally add a comment.
 5. Add codes with **Add a code**; use the color swatch beside each code to customize its highlight. Choose a code to filter excerpts. **Go to passage** opens its source and returns to the paragraph; **Remove** removes that coded excerpt.
 6. Use **A−**, **A+**, and **High contrast** to adjust the reading view. Reading position and changes are saved automatically.
 
-Number keys **0, 1, 2, 4–9** navigate to the toolbar, reader, analysis/code panel, file list, collections, excerpts, and status bar. Press a number twice to move to the end of that area. Press **0** twice to reach the end of the toolbar. Open **Keyboard help** for the in-app shortcut list. Number shortcuts are disabled in text-entry controls.
+Number keys **0, 1, 2, 4–9** navigate to the toolbar, reader, analysis/code panel, file list, collections, excerpts, and status bar. Press a number twice to move to the end of that area. Press **0** twice to reach the end of the toolbar. Open **Keyboard help** for the in-app shortcut list. Number shortcuts are disabled in text-entry controls; the read-only document field still accepts code-letter shortcuts when text is selected.
 
-Controls have visible focus, semantic labels, and live status announcements. Paragraphs can receive keyboard focus; **Previous** and **Next** move through the document. Use **Skip to reading area** to bypass the project panel.
+Controls have visible focus, semantic labels, and live status announcements. Each document's caret position is saved when you move through the text. Use **Skip to reading area** to bypass the project panel.
 
 ## Scope and limitations
 

@@ -16,6 +16,25 @@
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+.reading-mode-switch {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.65rem 1.25rem 0;
+}
+
+.reading-mode-switch button {
+  min-height: 2.35rem;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.8rem;
+}
+
+.reading-mode-switch button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-weight: 700;
+}
+
 dialog {
   width: min(42rem, calc(100vw - 2rem));
   max-height: min(80vh, 48rem);
@@ -378,18 +397,6 @@ details > summary {
   padding: 1rem 1.25rem 0;
 }
 
-.reading-navigation {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.4rem;
-}
-
-.reading-navigation button {
-  min-height: 2.5rem;
-  padding: 0.4rem 0.65rem;
-  font-size: 0.82rem;
-}
-
 .document-description {
   margin: 0.45rem 1.25rem 0.85rem;
   font-size: 0.88rem;
@@ -487,39 +494,101 @@ details > summary {
   grid-column: 1 / -1;
 }
 
-#code-paragraph {
-  grid-column: 1 / -1;
-}
-
 .primary-button:hover,
 .new-code-row button:hover {
   background: var(--accent-dark);
   color: white;
 }
 
-.reading-area {
-  max-width: 68ch;
+.reading-control {
+  position: relative;
+  width: min(100%, 68ch);
+  min-height: 28rem;
+  flex: 1;
+  align-self: center;
   margin: 0 auto;
+  overflow: hidden;
+}
+
+.reading-area,
+.reading-highlight {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 1.2rem 1.5rem 2rem;
+  border: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: var(--reading-size);
+  line-height: 1.8;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.reading-highlight {
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--text);
+}
+
+.reading-area {
+  z-index: 1;
+  display: block;
+  resize: none;
+  overflow: auto;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text);
+  -webkit-text-fill-color: transparent;
+}
+
+.reading-control[hidden],
+.reading-area[hidden],
+.reading-highlight[hidden],
+.paragraph-reading-area[hidden] {
+  display: none !important;
+}
+
+.reading-area::selection {
+  background: #527bc0;
+  color: #fff;
+  -webkit-text-fill-color: #fff;
+}
+
+.paragraph-reading-area {
+  width: min(100%, 68ch);
+  flex: 1;
+  align-self: center;
+  overflow: auto;
   padding: 1.2rem 1.5rem 2rem;
   font-family: Georgia, "Times New Roman", serif;
   font-size: var(--reading-size);
   line-height: 1.8;
 }
 
-.reading-area p {
+.paragraph-reading-area p {
   margin: 0 0 1.2em;
   scroll-margin: 1rem;
 }
 
-.reading-area p:focus {
+.paragraph-reading-area p:focus {
   border-radius: 0.2rem;
   outline: 2px solid var(--focus);
   outline-offset: 0.3rem;
 }
 
-.reading-area p[aria-current="location"] {
+.paragraph-reading-area p[aria-current="location"] {
   border-left: 3px solid var(--accent);
   padding-left: 0.7rem;
+}
+
+/* Preserve the reader typography if browser defaults change for textareas. */
+.reading-area {
+  max-width: 68ch;
 }
 
 mark {
@@ -776,15 +845,13 @@ body.high-contrast mark {
     padding: 1rem;
   }
 
-  .reading-navigation {
-    justify-content: flex-start;
-  }
-
   .document-description {
     margin-inline: 1rem;
   }
 
-  .reading-area {
+  .reading-area,
+  .reading-highlight,
+  .paragraph-reading-area {
     padding-inline: 1rem;
   }
 
