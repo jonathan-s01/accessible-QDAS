@@ -1,7 +1,6 @@
-const STORAGE_KEY = "accessible-qdas.v1";
 const codeColors = ["#9b3b20", "#3158a5", "#24734c", "#8b4b91", "#966200", "#167486"];
 
-const documents = [
+const sampleDocuments = [
   {
     id: "interview-maya",
     title: "Interview with Maya",
@@ -33,11 +32,12 @@ const documents = [
     ]
   }
 ];
+let documents = sampleDocuments;
 
 const initialCodes = [
-  { id: "welcome", name: "Feeling welcomed" },
-  { id: "peer-support", name: "Peer support" },
-  { id: "access-barrier", name: "Access barriers" }
+  { id: "welcome", name: "Feeling welcomed", note: "" },
+  { id: "peer-support", name: "Peer support", note: "" },
+  { id: "access-barrier", name: "Access barriers", note: "" }
 ];
 
 const elements = {
@@ -67,9 +67,15 @@ const elements = {
 
 function createInitialState() {
   return {
-    version: 3,
-    selectedDocumentId: documents[0].id,
+    version: 4,
+    documents: sampleDocuments.map((item) => ({ ...item, paragraphs: [...item.paragraphs] })),
+    selectedDocumentId: sampleDocuments[0].id,
+    documentOrder: sampleDocuments.map((item) => item.id),
+    openDocumentIds: [sampleDocuments[0].id],
     readingMode: "continuous",
+    activeMode: "reading",
+    analysisMethod: "code-frequency",
+    analysisQuery: "",
     codes: initialCodes.map((code, index) => ({ ...code, color: codeColors[index % codeColors.length] })),
     annotations: [],
     fontSize: 1.125,
@@ -78,58 +84,7 @@ function createInitialState() {
   };
 }
 
-function loadState() {
-  try {
-    const savedState = localStorage.getItem(STORAGE_KEY);
-    if (!savedState) return createInitialState();
-    const parsedState = JSON.parse(savedState);
-    if (!Array.isArray(parsedState.codes) || !Array.isArray(parsedState.annotations)) {
-      throw new Error("Saved project data has an unexpected format.");
-    }
-    const restored = {
-      ...createInitialState(),
-      ...parsedState,
-      version: 3,
-      readingMode: parsedState.readingMode === "paragraphs" ? "paragraphs" : "continuous",
-      codes: parsedState.codes
-        .filter((code) => typeof code.id === "string" && typeof code.name === "string")
-        .map((code, index) => ({
-          ...code,
-          color: /^#[\da-f]{6}$/i.test(code.color || "")
-            ? code.color
-            : codeColors[index % codeColors.length]
-        })),
-      annotations: parsedState.annotations.filter((item) =>
-        typeof item.id === "string" &&
-        typeof item.documentId === "string" &&
-        typeof item.paragraphIndex === "number" &&
-        typeof item.text === "string" &&
-        typeof item.codeId === "string"
-      ),
-      readingPositions: parsedState.readingPositions || {}
-    };
-    if ((parsedState.version || 1) < 2) {
-      for (const item of documents) {
-        const paragraphIndex = restored.readingPositions[item.id];
-        if (typeof paragraphIndex === "number") {
-          restored.readingPositions[item.id] = paragraphStart(item, paragraphIndex);
-        }
-      }
-      restored.annotations = restored.annotations.map((annotation) => {
-        const item = documents.find((doc) => doc.id === annotation.documentId);
-        if (!item || typeof annotation.globalStart === "number") return annotation;
-        const start = paragraphStart(item, annotation.paragraphIndex) + annotation.start;
-        return { ...annotation, globalStart: start, globalEnd: start + (annotation.end - annotation.start) };
-      });
-    }
-    return restored;
-  } catch (error) {
-    setStatus(`Saved project data could not be loaded: ${error.message} Starting a fresh sample project.`);
-    return createInitialState();
-  }
-}
-
-let state = loadState();
+let state = createInitialState();
 let activeCodeFilter = null;
 let lastSelection = null;
 let projectView = "files";
@@ -138,6 +93,10 @@ let codePrefix = "";
 let lastCodeKeyTime = 0;
 let lastNavigationKey = "";
 let lastNavigationTime = 0;
+let editingCodeId = null;
+let storageAvailable = false;
+let saveTimeout = null;
+let saveQueue = Promise.resolve();
 
 const isTextEntry = (target) =>
   target instanceof HTMLElement &&
@@ -146,7 +105,7 @@ const isTextEntry = (target) =>
 function visibleDocuments() {
   const query = elements.documentSearch.value.trim().toLocaleLowerCase();
   return documents.filter((item) =>
-    `${item.title} ${item.collection} ${item.folder} ${item.collections.join(" ")} ${item.description}`
+    `${item.title} ${item.collection} ${item.folder} ${item.collections.join(" ")} ${item.description} ${item.paragraphs.join(" ")}`
       .toLocaleLowerCase().includes(query)
   );
 }
@@ -156,11 +115,116 @@ function setStatus(message) {
 }
 
 function saveState(message = "Changes saved in this browser.") {
+  if (message) setStatus(`${message} Saving locally…`);
+  if (!storageAvailable) return;
+  clearTimeout(saveTimeout);
+  saveTimeout = setTimeout(() => {
+    const snapshot = {
+      ...state,
+      version: 4,
+      documents,
+      documentOrder: state.documentOrder,
+      codes: state.codes,
+      annotations: state.annotations
+    };
+    saveQueue = saveQueue
+      .catch(() => {})
+      .then(() => window.QDASStorage.save(snapshot))
+      .then(() => {
+        if (message) setStatus(`${message} Saved on this device.`);
+      })
+      .catch((error) => {
+        storageAvailable = false;
+        setStatus(`Could not save project data: ${error.message} Changes made from now on will not persist.`);
+      });
+  }, 200);
+}
+
+async function initializeProject() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    if (message) setStatus(message);
+    const restored = await window.QDASStorage.load(createInitialState());
+    const defaults = createInitialState();
+    documents = Array.isArray(restored.documents)
+      ? restored.documents.filter((item) =>
+        item && typeof item.id === "string" &&
+        typeof item.title === "string" &&
+        Array.isArray(item.paragraphs) &&
+        item.paragraphs.every((paragraph) => typeof paragraph === "string")
+      )
+      : defaults.documents;
+    if (documents.length === 0) documents = defaults.documents;
+    const documentIds = new Set(documents.map((item) => item.id));
+    const documentOrder = Array.isArray(restored.documentOrder)
+      ? [...new Set(restored.documentOrder.filter((id) => documentIds.has(id)))]
+      : [];
+    for (const item of defaults.documents) {
+      if (documentIds.has(item.id) && !documentOrder.includes(item.id)) documentOrder.push(item.id);
+    }
+    for (const item of documents) {
+      if (!documentOrder.includes(item.id)) documentOrder.push(item.id);
+    }
+    const orderIndex = new Map(documentOrder.map((id, index) => [id, index]));
+    documents.sort((first, second) => orderIndex.get(first.id) - orderIndex.get(second.id));
+    state = {
+      ...defaults,
+      ...restored,
+      version: 4,
+      documents,
+      documentOrder,
+      readingMode: restored.readingMode === "paragraphs" ? "paragraphs" : "continuous",
+      activeMode: restored.activeMode === "analysis" ? "analysis" : "reading",
+      analysisMethod: ["code-frequency", "document-matrix", "code-overlap"].includes(restored.analysisMethod)
+        ? restored.analysisMethod
+        : "code-frequency",
+      analysisQuery: typeof restored.analysisQuery === "string" ? restored.analysisQuery : "",
+      codes: (Array.isArray(restored.codes) ? restored.codes : defaults.codes)
+        .filter((code) => typeof code.id === "string" && typeof code.name === "string")
+        .map((code, index) => ({
+          ...code,
+          note: typeof code.note === "string" ? code.note : "",
+          color: /^#[\da-f]{6}$/i.test(code.color || "")
+            ? code.color
+            : codeColors[index % codeColors.length]
+        })),
+      annotations: (Array.isArray(restored.annotations) ? restored.annotations : []).filter((item) =>
+        typeof item.id === "string" &&
+        typeof item.documentId === "string" &&
+        typeof item.paragraphIndex === "number" &&
+        typeof item.text === "string" &&
+        typeof item.codeId === "string"
+      ),
+      readingPositions: restored.readingPositions && typeof restored.readingPositions === "object"
+        ? restored.readingPositions
+        : {}
+    };
+    if ((restored.version || 1) < 2) {
+      for (const item of documents) {
+        const paragraphIndex = state.readingPositions[item.id];
+        if (typeof paragraphIndex === "number") state.readingPositions[item.id] = paragraphStart(item, paragraphIndex);
+      }
+      state.annotations = state.annotations.map((annotation) => {
+        const item = documents.find((doc) => doc.id === annotation.documentId);
+        if (!item || typeof annotation.globalStart === "number") return annotation;
+        const start = paragraphStart(item, annotation.paragraphIndex) + annotation.start;
+        return { ...annotation, globalStart: start, globalEnd: start + (annotation.end - annotation.start) };
+      });
+    }
+    if (!documentIds.has(state.selectedDocumentId)) state.selectedDocumentId = documents[0].id;
+    state.openDocumentIds = Array.isArray(restored.openDocumentIds)
+      ? [...new Set(restored.openDocumentIds.filter((id) => documentIds.has(id)))]
+      : [state.selectedDocumentId];
+    if (!state.openDocumentIds.includes(state.selectedDocumentId)) {
+      state.openDocumentIds.push(state.selectedDocumentId);
+    }
+    state.documents = documents;
+    storageAvailable = true;
+    await window.QDASStorage.save(state);
+    renderAll();
+    setStatus("Project opened from on-device database.");
   } catch (error) {
-    setStatus(`Could not save your project in this browser: ${error.message}`);
+    storageAvailable = false;
+    renderAll();
+    setStatus(`Project database could not be opened: ${error.message} The sample project is available temporarily; changes will not persist.`);
   }
 }
 
@@ -244,6 +308,48 @@ function renderDocumentList() {
     details.append(summary, list);
     elements.collectionList.append(details);
   }
+}
+
+function renderDocumentTabs() {
+  const tabs = document.querySelector("#document-tabs");
+  tabs.replaceChildren();
+  for (const documentId of state.openDocumentIds) {
+    const item = documents.find((candidate) => candidate.id === documentId);
+    if (!item) continue;
+    const tab = document.createElement("div");
+    tab.className = "document-tab";
+    const select = document.createElement("button");
+    select.type = "button";
+    select.className = "document-tab-select";
+    select.textContent = item.title;
+    select.title = item.title;
+    select.setAttribute("aria-current", String(item.id === state.selectedDocumentId));
+    select.addEventListener("click", () => selectDocument(item.id));
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "document-tab-close";
+    close.textContent = "Close";
+    close.setAttribute("aria-label", `Close ${item.title}`);
+    close.disabled = state.openDocumentIds.length < 2;
+    close.addEventListener("click", () => closeDocumentTab(item.id));
+    tab.append(select, close);
+    tabs.append(tab);
+  }
+}
+
+function closeDocumentTab(documentId) {
+  if (state.openDocumentIds.length < 2) return;
+  const closedIndex = state.openDocumentIds.indexOf(documentId);
+  state.openDocumentIds = state.openDocumentIds.filter((id) => id !== documentId);
+  if (state.selectedDocumentId === documentId) {
+    state.selectedDocumentId = state.openDocumentIds[Math.min(closedIndex, state.openDocumentIds.length - 1)];
+    lastSelection = null;
+  }
+  renderAll();
+  saveState(`Closed ${documents.find((item) => item.id === documentId)?.title || "document"}.`);
+  const activeTab = [...document.querySelectorAll(".document-tab-select")]
+    .find((button) => button.getAttribute("aria-current") === "true");
+  activeTab?.focus();
 }
 
 function renderCodedText(text, annotations) {
@@ -383,26 +489,39 @@ function renderCodebook() {
   });
 
   state.codes.filter((code) => code.name.toLocaleLowerCase().includes(codeQuery)).forEach((code, index) => {
-    const count = state.annotations.filter((item) => item.codeId === code.id).length;
+    const count = state.annotations.filter((item) =>
+      item.codeId === code.id &&
+      (state.activeMode === "analysis" || item.documentId === currentDocument().id)
+    ).length;
     const row = document.createElement("div");
     row.className = "code-row";
     const button = document.createElement("button");
     button.type = "button";
     button.className = "code-entry";
     button.setAttribute("aria-pressed", activeCodeFilter === code.id ? "true" : "false");
-    button.setAttribute("aria-label", `${code.name}, ${count} ${count === 1 ? "excerpt" : "excerpts"}`);
+    const noteDescription = code.note ? `, note: ${code.note}` : "";
+    button.setAttribute("aria-label", `${code.name}, ${count} ${count === 1 ? "excerpt" : "excerpts"}${noteDescription}`);
     const swatch = document.createElement("span");
     swatch.className = "code-swatch";
     const color = code.color || codeColors[index % codeColors.length];
     swatch.style.backgroundColor = color;
     swatch.setAttribute("aria-hidden", "true");
+    const details = document.createElement("span");
+    details.className = "code-details";
     const name = document.createElement("span");
     name.className = "code-name";
     name.textContent = code.name;
+    details.append(name);
+    if (code.note) {
+      const note = document.createElement("span");
+      note.className = "code-note";
+      note.textContent = code.note;
+      details.append(note);
+    }
     const total = document.createElement("span");
     total.className = "code-total";
     total.textContent = String(count);
-    button.append(swatch, name, total);
+    button.append(swatch, details, total);
     button.addEventListener("click", () => {
       activeCodeFilter = activeCodeFilter === code.id ? null : code.id;
       renderCodebook();
@@ -421,7 +540,14 @@ function renderCodebook() {
       renderReadingArea();
     });
     colorLabel.append(colorInput);
-    row.append(button, colorLabel);
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "edit-code-button";
+    edit.dataset.codeId = code.id;
+    edit.textContent = "Edit";
+    edit.setAttribute("aria-label", `Edit ${code.name}`);
+    edit.addEventListener("click", () => openCodeEditor(code));
+    row.append(button, colorLabel, edit);
     elements.codeList.append(row);
   });
 
@@ -438,10 +564,15 @@ function renderCodebook() {
 function renderExcerpts() {
   elements.excerptList.replaceChildren();
   const matchingAnnotations = state.annotations.filter((item) =>
-    !activeCodeFilter || item.codeId === activeCodeFilter
+    (!activeCodeFilter || item.codeId === activeCodeFilter) &&
+    (state.activeMode === "analysis" || item.documentId === currentDocument().id)
   );
   const selectedCode = codeById(activeCodeFilter);
-  elements.excerptCount.textContent = selectedCode ? selectedCode.name : "All codes";
+  elements.excerptCount.textContent = selectedCode
+    ? selectedCode.name
+    : state.activeMode === "analysis"
+      ? "All documents"
+      : currentDocument().title;
 
   if (matchingAnnotations.length === 0) {
     const empty = document.createElement("p");
@@ -470,11 +601,11 @@ function renderExcerpts() {
     jump.type = "button";
     jump.textContent = "Go to passage";
     jump.addEventListener("click", () => {
-      if (state.selectedDocumentId !== annotation.documentId) {
-        state.selectedDocumentId = annotation.documentId;
-        lastSelection = null;
-        renderAll();
-      }
+      state.selectedDocumentId = annotation.documentId;
+      state.openDocumentIds = [...new Set([...state.openDocumentIds, annotation.documentId])];
+      state.activeMode = "reading";
+      lastSelection = null;
+      renderAll();
       setReadingPosition(annotation.globalStart ?? (paragraphStart(source, annotation.paragraphIndex) + annotation.start), true);
     });
     const remove = document.createElement("button");
@@ -498,6 +629,130 @@ function renderExcerpts() {
     card.append(actions);
     elements.excerptList.append(card);
   });
+}
+
+function renderAnalysis() {
+  const methodSelect = document.querySelector("#analysis-method");
+  const search = document.querySelector("#analysis-search");
+  const results = document.querySelector("#analysis-results");
+  const query = state.analysisQuery.trim().toLocaleLowerCase();
+  methodSelect.value = state.analysisMethod;
+  search.value = state.analysisQuery;
+  results.replaceChildren();
+
+  const allRows = state.annotations.map((annotation) => ({
+    annotation,
+    source: documents.find((item) => item.id === annotation.documentId),
+    code: codeById(annotation.codeId)
+  })).filter((row) => row.source && row.code);
+  const rows = allRows.filter(({ annotation, source, code }) =>
+    !query || `${source.title} ${code.name} ${code.note} ${annotation.text} ${annotation.comment || ""}`
+      .toLocaleLowerCase().includes(query)
+  );
+  const sourceDocuments = [...new Set(rows.map(({ source }) => source.id))]
+    .map((id) => documents.find((item) => item.id === id));
+  document.querySelector("#analysis-summary").textContent =
+    `${rows.length} coded ${rows.length === 1 ? "excerpt" : "excerpts"} across ${sourceDocuments.length} ${sourceDocuments.length === 1 ? "document" : "documents"}.`;
+
+  const table = document.createElement("table");
+  table.className = "analysis-table";
+  const caption = document.createElement("caption");
+  const header = document.createElement("thead");
+  const body = document.createElement("tbody");
+  const headerRow = document.createElement("tr");
+  const addHeader = (text) => {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = text;
+    headerRow.append(cell);
+  };
+  const addCell = (row, text, isRowHeader = false) => {
+    const cell = document.createElement(isRowHeader ? "th" : "td");
+    if (isRowHeader) cell.scope = "row";
+    cell.textContent = String(text);
+    row.append(cell);
+  };
+
+  if (state.analysisMethod === "document-matrix") {
+    caption.textContent = "Number of coded excerpts for each code in each document";
+    const codes = [...new Map(rows.map(({ code }) => [code.id, code])).values()];
+    addHeader("Code");
+    for (const source of sourceDocuments) addHeader(source.title);
+    header.append(headerRow);
+    for (const code of codes) {
+      const row = document.createElement("tr");
+      addCell(row, code.name, true);
+      for (const source of sourceDocuments) {
+        addCell(row, rows.filter((entry) =>
+          entry.code.id === code.id && entry.source.id === source.id
+        ).length);
+      }
+      body.append(row);
+    }
+  } else if (state.analysisMethod === "code-overlap") {
+    caption.textContent = "Pairs of different codes assigned to overlapping text ranges in the same document";
+    const pairs = new Map();
+    for (let firstIndex = 0; firstIndex < rows.length; firstIndex += 1) {
+      const first = rows[firstIndex];
+      const firstStart = first.annotation.globalStart ?? (
+        paragraphStart(first.source, first.annotation.paragraphIndex) + first.annotation.start
+      );
+      const firstEnd = first.annotation.globalEnd ?? firstStart + first.annotation.text.length;
+      for (let secondIndex = firstIndex + 1; secondIndex < rows.length; secondIndex += 1) {
+        const second = rows[secondIndex];
+        if (first.source.id !== second.source.id || first.code.id === second.code.id) continue;
+        const secondStart = second.annotation.globalStart ?? (
+          paragraphStart(second.source, second.annotation.paragraphIndex) + second.annotation.start
+        );
+        const secondEnd = second.annotation.globalEnd ?? secondStart + second.annotation.text.length;
+        if (firstStart >= secondEnd || secondStart >= firstEnd) continue;
+        const [left, right] = [first.code, second.code].sort((a, b) => a.name.localeCompare(b.name));
+        const key = `${left.id}:${right.id}`;
+        const pair = pairs.get(key) || { left, right, count: 0, documents: new Set() };
+        pair.count += 1;
+        pair.documents.add(first.source.title);
+        pairs.set(key, pair);
+      }
+    }
+    addHeader("Code pair");
+    addHeader("Overlapping passages");
+    addHeader("Documents");
+    header.append(headerRow);
+    for (const pair of [...pairs.values()].sort((a, b) => b.count - a.count)) {
+      const row = document.createElement("tr");
+      addCell(row, `${pair.left.name} + ${pair.right.name}`, true);
+      addCell(row, pair.count);
+      addCell(row, [...pair.documents].join(", "));
+      body.append(row);
+    }
+  } else {
+    caption.textContent = "Coded excerpt counts and document coverage";
+    const codes = [...new Map(rows.map(({ code }) => [code.id, code])).values()];
+    addHeader("Code");
+    addHeader("Coded excerpts");
+    addHeader("Documents represented");
+    header.append(headerRow);
+    for (const code of codes) {
+      const codeRows = rows.filter((entry) => entry.code.id === code.id);
+      const row = document.createElement("tr");
+      addCell(row, code.name, true);
+      addCell(row, codeRows.length);
+      addCell(row, new Set(codeRows.map((entry) => entry.source.id)).size);
+      body.append(row);
+    }
+  }
+
+  table.append(caption, header, body);
+  if (body.children.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = state.analysisMethod === "code-overlap"
+      ? "No overlapping code pairs found. Different codes must cover some of the same text in a document."
+      : "No coded excerpts match this analysis yet.";
+    results.append(empty);
+  } else {
+    results.append(table);
+  }
 }
 
 function updateReadingPositionText() {
@@ -540,7 +795,7 @@ function getNavigationTargets(key) {
   const targetMap = {
     "0": ".toolbar button",
     "1": "#reading-area, #paragraph-reading-area > p",
-    "2": "#code-list button, #new-code-name",
+    "2": "#analysis-method, #analysis-search, #analysis-results",
     "4": "#collection-list .document-list button",
     "5": "#collection-list > details > summary, #collection-list .document-list button",
     "6": "#reading-area, #paragraph-reading-area > p",
@@ -552,6 +807,20 @@ function getNavigationTargets(key) {
 }
 
 function focusNavigationTarget(key, moveToEnd = false) {
+  let modeChanged = false;
+  if (key === "1" && state.activeMode !== "reading") {
+    state.activeMode = "reading";
+    modeChanged = true;
+  }
+  if (key === "2" && state.activeMode !== "analysis") {
+    state.activeMode = "analysis";
+    modeChanged = true;
+  }
+  if (modeChanged) {
+    lastSelection = null;
+    renderAll();
+    saveState("");
+  }
   if (key === "4" && projectView !== "files") {
     projectView = "files";
     document.querySelector("#files-view-button").setAttribute("aria-pressed", "true");
@@ -569,7 +838,11 @@ function focusNavigationTarget(key, moveToEnd = false) {
     toolbarButtons[moveToEnd ? toolbarButtons.length - 1 : 0]?.focus();
     return;
   }
-  if (key === "1" || key === "6") {
+  if (key === "2") {
+    (moveToEnd ? document.querySelector("#analysis-results") : document.querySelector("#analysis-method"))?.focus();
+    return;
+  }
+  if ((key === "1" || key === "6") && state.activeMode === "reading") {
     const text = documentText();
     const position = moveToEnd ? text.length : (state.readingPositions[currentDocument().id] ?? 0);
     if (state.readingMode === "continuous") {
@@ -582,6 +855,10 @@ function focusNavigationTarget(key, moveToEnd = false) {
       (moveToEnd ? elements.paragraphReadingArea.lastElementChild : paragraph)?.focus();
     }
     updateReadingPositionText();
+    return;
+  }
+  if (key === "6" && state.activeMode === "analysis") {
+    document.querySelector("#analysis-results")?.focus();
     return;
   }
   const targets = getNavigationTargets(key);
@@ -623,7 +900,9 @@ function handleCodeShortcut(event) {
 }
 
 function selectDocument(documentId) {
+  if (!documents.some((item) => item.id === documentId)) return;
   state.selectedDocumentId = documentId;
+  state.openDocumentIds = [...new Set([...state.openDocumentIds, documentId])];
   lastSelection = null;
   codeSuggestionId = null;
   codePrefix = "";
@@ -672,13 +951,185 @@ function addAnnotation(selection, codeId) {
   return true;
 }
 
+function newId(prefix) {
+  return `${prefix}-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`}`;
+}
+
+async function importTextFiles(fileList) {
+  const imported = [];
+  for (const file of fileList) {
+    const rawText = await file.text();
+    const paragraphs = rawText
+      .replace(/\r\n?/g, "\n")
+      .split(/\n\s*\n/)
+      .map((paragraph) => paragraph.trim())
+      .filter(Boolean);
+    if (paragraphs.length === 0) continue;
+    const title = file.name.replace(/\.[^.]+$/, "") || file.name;
+    const item = {
+      id: newId("document"),
+      title,
+      folder: "Imported text",
+      collection: "Imported",
+      collections: ["Imported"],
+      description: `Imported text file · ${file.name}`,
+      paragraphs,
+      sourceFileName: file.name
+    };
+    documents.push(item);
+    state.documentOrder.push(item.id);
+    imported.push(item);
+  }
+  if (imported.length === 0) {
+    setStatus("No readable text was found in the selected files.");
+    return;
+  }
+  state.openDocumentIds = [...new Set([...state.openDocumentIds, ...imported.map((item) => item.id)])];
+  state.selectedDocumentId = imported[imported.length - 1].id;
+  state.documents = documents;
+  lastSelection = null;
+  renderAll();
+  saveState(`Imported ${imported.length} ${imported.length === 1 ? "text document" : "text documents"}.`);
+  if (state.readingMode === "continuous") elements.readingArea.focus();
+  else elements.paragraphReadingArea.querySelector("p")?.focus();
+}
+
+function zoteroDocument(item, libraryType, libraryId) {
+  const data = item.data || item;
+  const title = data.title?.trim();
+  if (!title || ["attachment", "note", "annotation"].includes(data.itemType)) return null;
+  const authors = (data.creators || [])
+    .filter((creator) => ["author", "editor", "contributor"].includes(creator.creatorType))
+    .map((creator) => [creator.firstName, creator.lastName].filter(Boolean).join(" "))
+    .filter(Boolean);
+  const metadata = [
+    authors.length ? `Authors: ${authors.join("; ")}` : "",
+    data.publicationTitle || data.university || data.institution || "",
+    data.date || "",
+    data.DOI ? `DOI: ${data.DOI}` : "",
+    data.url || ""
+  ].filter(Boolean);
+  const tags = (data.tags || []).map((tag) => typeof tag === "string" ? tag : tag.tag).filter(Boolean);
+  return {
+    id: `zotero-${libraryType}-${libraryId}-${data.key || item.key}`,
+    zoteroItemKey: data.key || item.key,
+    zoteroLibraryType: libraryType,
+    zoteroLibraryId: libraryId,
+    zoteroModified: data.dateModified || "",
+    title,
+    folder: "Zotero library",
+    collection: "Zotero library",
+    collections: [...new Set(["Zotero", ...tags])],
+    description: metadata.join(" · ") || "Imported Zotero citation",
+    paragraphs: [
+      title,
+      ...metadata,
+      data.abstractNote?.trim() || "Citation imported from Zotero. No abstract is available in this record; attach or import accessible full text to code its contents."
+    ]
+  };
+}
+
+async function syncZoteroLibrary(libraryType, libraryId, apiKey) {
+  const items = [];
+  let start = 0;
+  let total = Number.POSITIVE_INFINITY;
+  while (start < total) {
+    const url = new URL(`https://api.zotero.org/${libraryType}/${libraryId}/items`);
+    url.searchParams.set("format", "json");
+    url.searchParams.set("include", "data");
+    url.searchParams.set("limit", "100");
+    url.searchParams.set("start", String(start));
+    const response = await fetch(url, {
+      headers: { "Zotero-API-Key": apiKey, "Zotero-API-Version": "3" }
+    });
+    if (!response.ok) {
+      throw new Error(`Zotero returned ${response.status} ${response.statusText}. Check the library ID, API key permissions, and network connection.`);
+    }
+    const page = await response.json();
+    if (!Array.isArray(page)) throw new Error("Zotero returned an unexpected item list.");
+    items.push(...page);
+    const reportedTotal = Number(response.headers.get("Total-Results"));
+    total = Number.isFinite(reportedTotal)
+      ? reportedTotal
+      : start + page.length + (page.length === 100 ? 1 : 0);
+    if (page.length === 0) break;
+    start += page.length;
+  }
+
+  const refreshedIds = new Set();
+  let added = 0;
+  let refreshed = 0;
+  for (const rawItem of items) {
+    const importedItem = zoteroDocument(rawItem, libraryType, libraryId);
+    if (!importedItem) continue;
+    const existing = documents.find((item) => item.id === importedItem.id);
+    if (existing) {
+      existing.title = importedItem.title;
+      existing.description = importedItem.description;
+      existing.collections = importedItem.collections;
+      existing.zoteroModified = importedItem.zoteroModified;
+      if (!state.annotations.some((annotation) => annotation.documentId === existing.id)) {
+        existing.paragraphs = importedItem.paragraphs;
+      }
+      refreshed += 1;
+    } else {
+      documents.push(importedItem);
+      state.documentOrder.push(importedItem.id);
+      added += 1;
+    }
+    refreshedIds.add(importedItem.id);
+  }
+  if (refreshedIds.size) {
+    const firstNewItem = documents.find((item) => refreshedIds.has(item.id));
+    if (firstNewItem && !state.openDocumentIds.includes(firstNewItem.id)) {
+      state.openDocumentIds.push(firstNewItem.id);
+    }
+  }
+  state.documents = documents;
+  renderAll();
+  saveState(`Zotero import complete: ${added} new citations and ${refreshed} refreshed.`);
+  return { added, refreshed };
+}
+
 function renderAll() {
   renderDocumentList();
+  renderDocumentTabs();
   renderReadingArea();
   renderCodebook();
+  renderAnalysis();
   document.documentElement.style.setProperty("--reading-size", `${state.fontSize}rem`);
   document.body.classList.toggle("high-contrast", state.highContrast);
   elements.contrastToggle.setAttribute("aria-pressed", String(state.highContrast));
+  document.querySelector("#reader-view").hidden = state.activeMode !== "reading";
+  document.querySelector("#analysis-view").hidden = state.activeMode !== "analysis";
+  document.querySelector("#reading-mode-button").setAttribute("aria-pressed", String(state.activeMode === "reading"));
+  document.querySelector("#analysis-mode-button").setAttribute("aria-pressed", String(state.activeMode === "analysis"));
+}
+
+function setActiveMode(mode, focus = true) {
+  if (!["reading", "analysis"].includes(mode)) return;
+  state.activeMode = mode;
+  lastSelection = null;
+  codeSuggestionId = null;
+  codePrefix = "";
+  renderAll();
+  saveState(mode === "analysis" ? "Project analysis opened." : "Reading and coding view opened.");
+  if (focus) {
+    const target = mode === "analysis"
+      ? document.querySelector("#analysis-heading")
+      : state.readingMode === "continuous"
+        ? elements.readingArea
+        : elements.paragraphReadingArea.querySelector("p");
+    target?.focus();
+  }
+}
+
+function openCodeEditor(code) {
+  editingCodeId = code.id;
+  document.querySelector("#edit-code-name").value = code.name;
+  document.querySelector("#edit-code-note").value = code.note || "";
+  document.querySelector("#edit-code-dialog").showModal();
+  document.querySelector("#edit-code-name").focus();
 }
 
 function captureSelection() {
@@ -708,20 +1159,24 @@ function captureSelection() {
       : range.endContainer.parentElement;
     const startParagraph = startElement?.closest("#paragraph-reading-area p");
     const endParagraph = endElement?.closest("#paragraph-reading-area p");
-    if (!startParagraph || startParagraph !== endParagraph) {
+    if (!startParagraph || !endParagraph) {
       lastSelection = null;
       codeSuggestionId = null;
       codePrefix = "";
-      setStatus("In Paragraphs mode, select text within one paragraph.");
+      setStatus("Select text within the document to code it.");
       return;
     }
-    const offsetRange = document.createRange();
-    offsetRange.selectNodeContents(startParagraph);
-    offsetRange.setEnd(range.startContainer, range.startOffset);
-    const localStart = offsetRange.toString().length;
-    text = selection.toString();
-    start = paragraphStart(item, Number(startParagraph.dataset.paragraphIndex)) + localStart;
-    end = start + text.length;
+    const startOffsetRange = document.createRange();
+    startOffsetRange.selectNodeContents(startParagraph);
+    startOffsetRange.setEnd(range.startContainer, range.startOffset);
+    const endOffsetRange = document.createRange();
+    endOffsetRange.selectNodeContents(endParagraph);
+    endOffsetRange.setEnd(range.endContainer, range.endOffset);
+    start = paragraphStart(item, Number(startParagraph.dataset.paragraphIndex)) +
+      startOffsetRange.toString().length;
+    end = paragraphStart(item, Number(endParagraph.dataset.paragraphIndex)) +
+      endOffsetRange.toString().length;
+    text = documentText(item).slice(start, end);
   } else {
     return;
   }
@@ -887,6 +1342,70 @@ document.querySelector("#collections-view-button").addEventListener("click", () 
   renderDocumentList();
 });
 
+document.querySelector("#reading-mode-button").addEventListener("click", () => setActiveMode("reading"));
+document.querySelector("#analysis-mode-button").addEventListener("click", () => setActiveMode("analysis"));
+document.querySelector("#analysis-method").addEventListener("change", (event) => {
+  state.analysisMethod = event.currentTarget.value;
+  renderAnalysis();
+  saveState("");
+});
+document.querySelector("#analysis-search").addEventListener("input", (event) => {
+  state.analysisQuery = event.currentTarget.value;
+  renderAnalysis();
+  saveState("");
+});
+document.querySelector("#import-text-button").addEventListener("click", () => {
+  document.querySelector("#text-file-input").click();
+});
+document.querySelector("#text-file-input").addEventListener("change", async (event) => {
+  try {
+    await importTextFiles([...event.currentTarget.files]);
+  } catch (error) {
+    setStatus(`Could not import the selected text files: ${error.message}`);
+  } finally {
+    event.currentTarget.value = "";
+  }
+});
+
+const zoteroDialog = document.querySelector("#zotero-dialog");
+const zoteroKeyInput = document.querySelector("#zotero-api-key");
+const zoteroSubmit = document.querySelector("#zotero-import-submit");
+document.querySelector("#zotero-button").addEventListener("click", () => {
+  document.querySelector("#zotero-status").textContent = "";
+  zoteroDialog.showModal();
+  document.querySelector("#zotero-library-id").focus();
+});
+document.querySelector("#close-zotero").addEventListener("click", () => {
+  zoteroKeyInput.value = "";
+  zoteroDialog.close();
+});
+zoteroDialog.addEventListener("close", () => {
+  zoteroKeyInput.value = "";
+});
+document.querySelector("#zotero-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const libraryType = document.querySelector("#zotero-library-type").value;
+  const libraryId = document.querySelector("#zotero-library-id").value.trim();
+  const apiKey = zoteroKeyInput.value.trim();
+  const status = document.querySelector("#zotero-status");
+  if (!/^\d+$/.test(libraryId) || !apiKey) {
+    status.textContent = "Enter a numeric library ID and an API key.";
+    return;
+  }
+  zoteroSubmit.disabled = true;
+  status.textContent = "Connecting to Zotero and reading citation records…";
+  try {
+    const result = await syncZoteroLibrary(libraryType, libraryId, apiKey);
+    status.textContent = `Import complete: ${result.added} new citations and ${result.refreshed} existing citations refreshed.`;
+    zoteroKeyInput.value = "";
+  } catch (error) {
+    status.textContent = `Zotero import failed: ${error.message}`;
+  } finally {
+    zoteroSubmit.disabled = false;
+    zoteroKeyInput.value = "";
+  }
+});
+
 document.addEventListener("selectionchange", () => {
   if (state.readingMode === "paragraphs" && elements.paragraphReadingArea.contains(document.activeElement)) {
     captureSelection();
@@ -978,7 +1497,7 @@ elements.newCodeForm.addEventListener("submit", (event) => {
     setStatus(`A code named “${name}” already exists.`);
     return;
   }
-  state.codes.push({ id: `code-${Date.now()}`, name });
+  state.codes.push({ id: `code-${Date.now()}`, name, note: "" });
   elements.newCodeName.value = "";
   saveState(`Added code ${name}.`);
   renderAll();
@@ -1004,5 +1523,35 @@ const shortcutsDialog = document.querySelector("#shortcuts-dialog");
 document.querySelector("#shortcuts-button").addEventListener("click", () => shortcutsDialog.showModal());
 document.querySelector("#close-shortcuts").addEventListener("click", () => shortcutsDialog.close());
 document.querySelector("#code-search").addEventListener("input", renderCodebook);
+const editCodeDialog = document.querySelector("#edit-code-dialog");
+const editCodeName = document.querySelector("#edit-code-name");
+const editCodeNote = document.querySelector("#edit-code-note");
+document.querySelector("#cancel-code-edit").addEventListener("click", () => editCodeDialog.close());
+document.querySelector("#edit-code-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const code = codeById(editingCodeId);
+  const name = editCodeName.value.trim();
+  if (!code || !name) {
+    setStatus("Enter a name for the code.");
+    editCodeName.focus();
+    return;
+  }
+  if (state.codes.some((item) =>
+    item.id !== code.id && item.name.toLocaleLowerCase() === name.toLocaleLowerCase()
+  )) {
+    setStatus(`A code named “${name}” already exists.`);
+    editCodeName.focus();
+    return;
+  }
+  code.name = name;
+  code.note = editCodeNote.value.trim();
+  saveState(`Updated code ${name}.`);
+  editCodeDialog.close();
+  editingCodeId = null;
+  renderAll();
+  [...elements.codeList.querySelectorAll(".edit-code-button")]
+    .find((button) => button.dataset.codeId === code.id)
+    ?.focus();
+});
 
-renderAll();
+initializeProject();
