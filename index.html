@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#f5f7fb">
     <title>Accessible QDAS</title>
     <link rel="stylesheet" href="styles.css">
+    <script src="storage.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -20,6 +21,10 @@
           </div>
         </div>
         <div class="toolbar" role="group" aria-label="Reading preferences and help">
+          <button id="reading-mode-button" type="button" aria-pressed="true">Reading &amp; coding</button>
+          <button id="analysis-mode-button" type="button" aria-pressed="false">Analysis</button>
+          <button id="import-text-button" type="button">Import text</button>
+          <button id="zotero-button" type="button">Zotero</button>
           <button id="shortcuts-button" type="button" aria-haspopup="dialog">Keyboard help</button>
           <button id="decrease-text" type="button" aria-label="Decrease reading text size">A−</button>
           <button id="increase-text" type="button" aria-label="Increase reading text size">A+</button>
@@ -46,7 +51,7 @@
           <div id="collection-list" aria-label="Project collections"></div>
           <div class="project-note">
             <span aria-hidden="true">⌘</span>
-            <p>Sample content is ready to explore. Your changes are saved in this browser.</p>
+            <p>Project files and coding data are stored on this device.</p>
           </div>
         </aside>
 
@@ -57,6 +62,8 @@
               <h2 id="reading-heading">Loading document…</h2>
             </div>
           </div>
+          <nav id="document-tabs" class="document-tabs" aria-label="Open documents"></nav>
+          <div id="reader-view" class="reader-view">
           <p id="document-description" class="document-description"></p>
           <details class="document-text-search">
             <summary>Search this document</summary>
@@ -84,6 +91,24 @@
               aria-label="Document text" aria-describedby="selection-help"></textarea>
           </div>
           <article id="paragraph-reading-area" class="paragraph-reading-area" aria-label="Document paragraphs" hidden></article>
+          </div>
+          <section id="analysis-view" class="analysis-view" aria-labelledby="analysis-heading" hidden>
+            <p class="eyebrow">PROJECT ANALYSIS</p>
+            <h2 id="analysis-heading" tabindex="-1">Compare coded material across documents</h2>
+            <p class="document-description">These descriptive views summarize the excerpts you coded. Counts are not statistical tests or measures of importance.</p>
+            <div class="analysis-controls">
+              <label for="analysis-method">Analysis method</label>
+              <select id="analysis-method">
+                <option value="code-frequency">Code frequency and coverage</option>
+                <option value="document-matrix">Code-by-document matrix</option>
+                <option value="code-overlap">Overlapping coded passages</option>
+              </select>
+              <label for="analysis-search">Search this analysis</label>
+              <input id="analysis-search" type="search" placeholder="Filter codes, documents, or excerpts">
+            </div>
+            <p id="analysis-summary" class="subtle-copy" role="status" aria-live="polite"></p>
+            <div id="analysis-results" class="analysis-results" tabindex="0" aria-label="Analysis results"></div>
+          </section>
         </section>
 
         <aside class="panel codes-panel" aria-labelledby="codes-heading">
@@ -128,16 +153,52 @@
       <dl class="shortcut-list">
         <div><dt>F</dt><dd>Focus project search. Use Up/Down to move through results and Enter to open.</dd></div>
         <div><dt>0</dt><dd>Focus the toolbar; press 0 again to move to its last control.</dd></div>
-        <div><dt>1 or 6</dt><dd>Move to the document reader. In Continuous text mode the caret returns to its saved position.</dd></div>
-        <div><dt>2 or 7</dt><dd>Move to the code organization panel.</dd></div>
+        <div><dt>1</dt><dd>Switch to Reading &amp; coding mode and focus the document reader.</dd></div>
+        <div><dt>2</dt><dd>Switch to project Analysis mode and focus its method selector; press 2 twice to reach analysis results.</dd></div>
         <div><dt>4</dt><dd>Move to the project file list.</dd></div>
         <div><dt>5</dt><dd>Switch to collections and focus its list.</dd></div>
+        <div><dt>6</dt><dd>Focus the central reader or current analysis results.</dd></div>
+        <div><dt>7</dt><dd>Move to the code organization panel.</dd></div>
         <div><dt>8</dt><dd>Move to coded excerpts.</dd></div>
         <div><dt>9</dt><dd>Move to the status bar.</dd></div>
         <div><dt>Selected text + letter</dt><dd>Find a code by its first letter; type more letters to narrow matches. Repeat a first letter to cycle through matching codes.</dd></div>
         <div><dt>Enter / Escape</dt><dd>Apply the suggested code to selected text / cancel code assignment.</dd></div>
         <div><dt>Up / Down</dt><dd>In Continuous text mode, move the text caret by visual line. Hold Shift with an arrow to select text. Paragraphs mode instead focuses one paragraph at a time.</dd></div>
       </dl>
+    </dialog>
+    <dialog id="edit-code-dialog" aria-labelledby="edit-code-heading">
+      <form id="edit-code-form">
+        <div class="dialog-heading">
+          <h2 id="edit-code-heading">Edit code</h2>
+          <button id="cancel-code-edit" type="button" aria-label="Cancel editing code">Cancel</button>
+        </div>
+        <label for="edit-code-name">Code name</label>
+        <input id="edit-code-name" type="text" maxlength="40" required>
+        <label for="edit-code-note">Code note <span>(optional)</span></label>
+        <textarea id="edit-code-note" rows="4" placeholder="Describe when to use this code"></textarea>
+        <button class="primary-button" type="submit">Save code details</button>
+      </form>
+    </dialog>
+    <input id="text-file-input" type="file" accept=".txt,.md,.csv,text/plain,text/markdown,text/csv" multiple hidden>
+    <dialog id="zotero-dialog" aria-labelledby="zotero-heading">
+      <form id="zotero-form">
+        <div class="dialog-heading">
+          <h2 id="zotero-heading">Import from Zotero</h2>
+          <button id="close-zotero" type="button">Close</button>
+        </div>
+        <p>Connect to a Zotero user or group library to import and refresh citation metadata. Your API key is used for this request only and is not saved. This prototype does not download attachment files or send changes back to Zotero.</p>
+        <label for="zotero-library-type">Library type</label>
+        <select id="zotero-library-type">
+          <option value="users">User library</option>
+          <option value="groups">Group library</option>
+        </select>
+        <label for="zotero-library-id">Library ID</label>
+        <input id="zotero-library-id" inputmode="numeric" required>
+        <label for="zotero-api-key">Zotero API key</label>
+        <input id="zotero-api-key" type="password" autocomplete="off" required>
+        <button id="zotero-import-submit" class="primary-button" type="submit">Import / refresh library</button>
+        <p id="zotero-status" role="status" aria-live="polite"></p>
+      </form>
     </dialog>
   </body>
 </html>
