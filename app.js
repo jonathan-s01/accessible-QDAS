@@ -1358,12 +1358,14 @@ document.querySelector("#import-text-button").addEventListener("click", () => {
   document.querySelector("#text-file-input").click();
 });
 document.querySelector("#text-file-input").addEventListener("change", async (event) => {
+  // currentTarget is null after an await, so keep the input.
+  const input = event.currentTarget;
   try {
-    await importTextFiles([...event.currentTarget.files]);
+    await importTextFiles([...input.files]);
   } catch (error) {
     setStatus(`Could not import the selected text files: ${error.message}`);
   } finally {
-    event.currentTarget.value = "";
+    input.value = "";
   }
 });
 
