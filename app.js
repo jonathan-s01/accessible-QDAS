@@ -96,6 +96,7 @@ let lastNavigationTime = 0;
 let editingCodeId = null;
 let storageAvailable = false;
 let saveTimeout = null;
+let pendingSaveMessage = "";
 let saveQueue = Promise.resolve();
 
 const isTextEntry = (target) =>
@@ -115,30 +116,38 @@ function setStatus(message) {
 }
 
 function saveState(message = "Changes saved in this browser.") {
-  if (message) setStatus(`${message} Saving locally…`);
+  if (message) setStatus(storageAvailable ? `${message} Saving locally…` : `${message} Not saved.`);
   if (!storageAvailable) return;
+  // A quiet save, such as a caret move, must not drop the message of one still waiting.
+  if (message) pendingSaveMessage = message;
   clearTimeout(saveTimeout);
-  saveTimeout = setTimeout(() => {
-    const snapshot = {
-      ...state,
-      version: 4,
-      documents,
-      documentOrder: state.documentOrder,
-      codes: state.codes,
-      annotations: state.annotations
-    };
-    saveQueue = saveQueue
-      .catch(() => {})
-      .then(() => window.QDASStorage.save(snapshot))
-      .then(() => {
-        if (message) setStatus(`${message} Saved on this device.`);
-      })
-      .catch((error) => {
-        storageAvailable = false;
-        setStatus(`Could not save project data: ${error.message} Changes made from now on will not persist.`);
-      });
-  }, 200);
+  saveTimeout = setTimeout(saveNow, 200);
 }
+
+function saveNow() {
+  clearTimeout(saveTimeout);
+  saveTimeout = null;
+  const message = pendingSaveMessage;
+  pendingSaveMessage = "";
+  const snapshot = { ...state, version: 4, documents };
+  saveQueue = saveQueue
+    .then(() => window.QDASStorage.save(snapshot))
+    .then(() => {
+      if (message) setStatus(`${message} Saved on this device.`);
+    })
+    .catch((error) => {
+      setStatus(`Could not save project data: ${error.message} Saving will be tried again at your next change.`);
+    });
+}
+
+// Save a change made just before the window is closed or hidden.
+function flushPendingSave() {
+  if (saveTimeout !== null) saveNow();
+}
+window.addEventListener("pagehide", flushPendingSave);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") flushPendingSave();
+});
 
 async function initializeProject() {
   try {
@@ -217,8 +226,13 @@ async function initializeProject() {
       state.openDocumentIds.push(state.selectedDocumentId);
     }
     state.documents = documents;
-    storageAvailable = true;
+    if (!(await window.QDASStorage.claimProject())) {
+      renderAll();
+      setStatus("This project is already open in another window, so changes made here will not be saved. Close the other window, then reload this page.");
+      return;
+    }
     await window.QDASStorage.save(state);
+    storageAvailable = true;
     renderAll();
     setStatus("Project opened from on-device database.");
   } catch (error) {
@@ -498,6 +512,7 @@ function renderCodebook() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "code-entry";
+    button.dataset.codeId = code.id;
     button.setAttribute("aria-pressed", activeCodeFilter === code.id ? "true" : "false");
     const noteDescription = code.note ? `, note: ${code.note}` : "";
     button.setAttribute("aria-label", `${code.name}, ${count} ${count === 1 ? "excerpt" : "excerpts"}${noteDescription}`);
@@ -525,6 +540,10 @@ function renderCodebook() {
     button.addEventListener("click", () => {
       activeCodeFilter = activeCodeFilter === code.id ? null : code.id;
       renderCodebook();
+      // The list was rebuilt, so put focus back on the same code.
+      [...elements.codeList.querySelectorAll(".code-entry")]
+        .find((entry) => entry.dataset.codeId === code.id)
+        ?.focus();
     });
     const colorLabel = document.createElement("label");
     colorLabel.className = "code-color-label";
@@ -612,10 +631,15 @@ function renderExcerpts() {
     remove.type = "button";
     remove.textContent = "Remove";
     remove.setAttribute("aria-label", `Remove excerpt coded ${code.name}: ${annotation.text}`);
+    remove.className = "remove-excerpt-button";
     remove.addEventListener("click", () => {
+      const position = [...elements.excerptList.querySelectorAll(".remove-excerpt-button")].indexOf(remove);
       state.annotations = state.annotations.filter((item) => item.id !== annotation.id);
       saveState("Coded excerpt removed.");
       renderAll();
+      // Move to the next excerpt, or to the code list when none are left.
+      const remaining = [...elements.excerptList.querySelectorAll(".remove-excerpt-button")];
+      (remaining[Math.min(position, remaining.length - 1)] || elements.codeList.querySelector("button"))?.focus();
     });
     actions.append(jump, remove);
     card.append(quote, meta);
@@ -867,6 +891,8 @@ function focusNavigationTarget(key, moveToEnd = false) {
 
 function handleCodeShortcut(event) {
   if (!lastSelection || !/^[a-z]$/i.test(event.key)) return false;
+  // Leave Copy, Select All and screen reader commands alone.
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
   if (isTextEntry(event.target) && event.target !== elements.readingArea) return false;
   event.preventDefault();
   const letter = event.key.toLocaleLowerCase();
@@ -1499,7 +1525,12 @@ elements.newCodeForm.addEventListener("submit", (event) => {
     setStatus(`A code named “${name}” already exists.`);
     return;
   }
-  state.codes.push({ id: `code-${Date.now()}`, name, note: "" });
+  state.codes.push({
+    id: newId("code"),
+    name,
+    note: "",
+    color: codeColors[state.codes.length % codeColors.length]
+  });
   elements.newCodeName.value = "";
   saveState(`Added code ${name}.`);
   renderAll();
