@@ -65,7 +65,8 @@
       const migrated = {
         ...defaultState,
         ...legacy,
-        version: 4,
+        // Keep the old version, so the app still converts old reading positions.
+        version: legacy.version || 1,
         documents: defaultState.documents,
         codes: Array.isArray(legacy.codes) ? legacy.codes : defaultState.codes,
         annotations: Array.isArray(legacy.annotations) ? legacy.annotations : [],
@@ -103,11 +104,18 @@
         const stores = Object.fromEntries(
           STORE_NAMES.map((storeName) => [storeName, transaction.objectStore(storeName)])
         );
-        for (const storeName of STORE_NAMES) stores[storeName].clear();
-        stores.projects.put(project);
-        for (const item of state.documents) stores.documents.put(item);
-        for (const item of state.codes) stores.codes.put(item);
-        for (const item of state.annotations) stores.annotations.put(item);
+        try {
+          for (const storeName of STORE_NAMES) stores[storeName].clear();
+          stores.projects.put(project);
+          for (const item of state.documents) stores.documents.put(item);
+          for (const item of state.codes) stores.codes.put(item);
+          for (const item of state.annotations) stores.annotations.put(item);
+        } catch (error) {
+          // Without this, the clears above would be kept and the project lost.
+          transaction.abort();
+          reject(error);
+          return;
+        }
         transaction.addEventListener("complete", resolve, { once: true });
         transaction.addEventListener("abort", () => reject(transaction.error || new Error("Could not save project data.")), { once: true });
         transaction.addEventListener("error", () => reject(transaction.error || new Error("Could not save project data.")), { once: true });
@@ -117,5 +125,18 @@
     }
   }
 
-  window.QDASStorage = { load, save };
+  // Each save replaces the whole project, so only one window may save it.
+  // Resolves to true when this window has the project to itself.
+  function claimProject() {
+    if (!navigator.locks) return Promise.resolve(true);
+    return new Promise((resolve, reject) => {
+      navigator.locks.request("accessible-qdas-project", { ifAvailable: true }, (lock) => {
+        resolve(Boolean(lock));
+        // Held until this window closes.
+        return lock ? new Promise(() => {}) : undefined;
+      }).catch(reject);
+    });
+  }
+
+  window.QDASStorage = { load, save, claimProject };
 })();
